@@ -1,0 +1,26 @@
+name: Keep Supabase Alive
+
+on:
+  schedule:
+    # Chạy 2 lần/ngày: 09:17 và 21:17 giờ Việt Nam (02:17 và 14:17 UTC)
+    - cron: '17 2,14 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping-supabase:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL || 'https://kkodcjkljpigmjpvguzm.supabase.co' }}
+      SUPABASE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_BQR3vGRB9nFfRbgbDUigDw_pDvBmbsO' }}
+    steps:
+      - name: Ping Supabase Postgres via REST API
+        run: |
+          response=$(curl --fail --silent --show-error --retry 2 --retry-delay 5 \
+            -w "\nHTTP_STATUS:%{http_code}" \
+            "${SUPABASE_URL}/rest/v1/config?select=key&limit=1" \
+            -H "apikey: ${SUPABASE_KEY}")
+          status=$(echo "$response" | tail -n1)
+          echo "Supabase keep-alive OK (${status}) at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
