@@ -205,6 +205,12 @@ const ExternalRepairsPage = {
     return `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`;
   },
 
+  // 'Khác' is only a placeholder department for hand-typed machines, never a cost group
+  _defaultCostGroup(dept) {
+    const d = (dept == null ? '' : String(dept)).trim();
+    return d === 'Khác' ? '' : d;
+  },
+
   _syncItems() {
     const rows = document.querySelectorAll('#ext-repairs-items-tbody tr');
     this._items = Array.from(rows).map((row, idx) => {
@@ -218,7 +224,7 @@ const ExternalRepairsPage = {
         condition: val('ei-condition'),
         uom: val('ei-uom'),
         qty: parseFloat(val('ei-qty')) || 0,
-        cost_group: val('ei-cost'),
+        cost_group: val('ei-cost').trim(),
         quote_req: !!row.querySelector('.ei-quote')?.checked,
         note: val('ei-note')
       };
@@ -233,8 +239,8 @@ const ExternalRepairsPage = {
       this._items.push({
         repair_id: r.id,
         repair_code: r.id,
-        department: r.department || '',
-        cost_group: r.department || '',
+        department: this._defaultCostGroup(r.department),
+        cost_group: this._defaultCostGroup(r.department),
         vendor: document.getElementById('ext-vendor-all')?.value.trim() || '',
         name: r.machine_name + (r.machine_code ? ' (' + r.machine_code + ')' : ''),
         condition: r.fault_description || '',
@@ -286,7 +292,7 @@ const ExternalRepairsPage = {
         <td><input type="text" class="form-input ei-condition" value="${esc(it.condition)}"></td>
         <td><input type="text" class="form-input ei-uom" value="${esc(it.uom)}"></td>
         <td><input type="number" class="form-input ei-qty" value="${it.qty || 1}" min="0" style="width:60px"></td>
-        <td><input type="text" class="form-input ei-cost" value="${esc(it.cost_group ?? it.department ?? '')}"></td>
+        <td><input type="text" class="form-input ei-cost" value="${esc(it.cost_group !== undefined ? String(it.cost_group).trim() : this._defaultCostGroup(it.department))}"></td>
         <td style="text-align:center"><input type="checkbox" class="ei-quote" ${it.quote_req ? 'checked' : ''}></td>
         <td><input type="text" class="form-input ei-note" value="${esc(it.note)}"></td>
         <td><button type="button" class="btn btn-ghost entry-remove" onclick="ExternalRepairsPage.removeItem(${idx})" title="Xóa dòng"><i data-lucide="x"></i></button></td>
@@ -353,16 +359,16 @@ const ExternalRepairsPage = {
     }
     items = items || [];
 
-    // Older tickets: take the cost group (department) from the linked fault report
-    const missingDeptIds = items.filter(it => it.repair_id && !it.cost_group && !it.department).map(it => it.repair_id);
+    // Older tickets (before cost_group existed): take the cost group from the linked fault report
+    const missingDeptIds = items.filter(it => it.repair_id && it.cost_group === undefined && !it.department).map(it => it.repair_id);
     if (missingDeptIds.length) {
       try {
         API.init();
         const { data: linked } = await API.supabase.from('repairs').select('id, department').in('id', missingDeptIds);
         items = items.map(it => {
-          if (it.cost_group || it.department || !it.repair_id) return it;
+          if (it.cost_group !== undefined || it.department || !it.repair_id) return it;
           const r = (linked || []).find(x => x.id === it.repair_id);
-          return r ? { ...it, department: r.department || '' } : it;
+          return r ? { ...it, department: this._defaultCostGroup(r.department) } : it;
         });
       } catch (e) { /* column stays empty */ }
     }
@@ -447,7 +453,7 @@ const ExternalRepairsPage = {
         item.uom || '',
         item.qty != null && item.qty !== '' ? String(item.qty) : '',
         item.category || '',
-        item.cost_group || item.department || '',
+        item.cost_group !== undefined ? String(item.cost_group).trim() : this._defaultCostGroup(item.department),
         item.quote_req ? 'X' : '',
         '',
         '',

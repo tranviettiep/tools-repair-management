@@ -284,5 +284,85 @@ test.describe('Cải tiến hệ thống (đợt rà soát 2)', () => {
       await fetch(`${SUPABASE_REST}/repairs?machine_name=like.*${tag}*`, { method: 'DELETE', headers: SB_HEADERS });
     }
   });
+
+  test('IMP-06: Cột Nhóm chi phí khi để trống (hoặc từ phiếu báo hỏng gõ tay có bộ phận Khác) thì xuất PDF phải để trống, không in chữ Khác', async ({ page }) => {
+    test.setTimeout(60000);
+    const pageErrors: string[] = [];
+    page.on('pageerror', err => pageErrors.push(err.message));
+    await loginAs(page, 'admin', 'admin');
+
+    const tag = `IMP6-${Date.now().toString().slice(-6)}`;
+    let repHandId: string | null = null;
+    let repDeptId: string | null = null;
+    let extId: string | null = null;
+
+    try {
+      const created = await page.evaluate(async (t) => {
+        // @ts-ignore
+        const r1 = await API.createRepair({
+          machine_id: null, machine_code: '', machine_name: `Động cơ test IMP6 ${t}`,
+          department: 'Khác', fault_description: 'Cháy', priority: 'Bình thường', reported_by: 'Test'
+        });
+        // @ts-ignore
+        const r2 = await API.createRepair({
+          machine_id: null, machine_code: '', machine_name: `Máy mài test IMP6 ${t}`,
+          department: 'PX Hoàn thiện', fault_description: 'Hỏng', priority: 'Bình thường', reported_by: 'Test'
+        });
+        return { r1: r1.data?.id || null, r2: r2.data?.id || null };
+      }, tag);
+
+      repHandId = created.r1;
+      repDeptId = created.r2;
+      expect(repHandId).toBeTruthy();
+      expect(repDeptId).toBeTruthy();
+
+      await page.goto('/#/external-repairs');
+      await page.getByRole('button', { name: /Tạo phiếu mới/ }).click();
+      const modal = page.locator('.modal-overlay.show');
+      await expect(modal).toBeVisible();
+
+      await modal.locator(`input[type="checkbox"][value="${repHandId}"]`).check();
+      await modal.locator(`input[type="checkbox"][value="${repDeptId}"]`).check();
+
+      // Dòng 1 (bộ phận 'Khác') tự động để trống; Dòng 2 ('PX Hoàn thiện') được người dùng xóa trống
+      await expect(modal.locator('.ei-cost').nth(0)).toHaveValue('');
+      await expect(modal.locator('.ei-cost').nth(1)).toHaveValue('PX Hoàn thiện');
+      await modal.locator('.ei-cost').nth(1).fill('');
+
+      await page.evaluate(() => {
+        (window as any).__itemRows = [];
+        const OrigJsPDF = (window as any).jspdf.jsPDF;
+        const Patched: any = function (...args: any[]) {
+          const inst = new OrigJsPDF(...args);
+          const origAuto = inst.autoTable.bind(inst);
+          inst.autoTable = function (opts: any) {
+            if (opts && opts.head && Array.isArray(opts.body)) {
+              (window as any).__itemRows.push(...opts.body);
+            }
+            return origAuto(opts);
+          };
+          return inst;
+        };
+        Object.assign(Patched, OrigJsPDF);
+        Patched.prototype = OrigJsPDF.prototype;
+        (window as any).jspdf = { ...(window as any).jspdf, jsPDF: Patched };
+      });
+
+      const dl = page.waitForEvent('download', { timeout: 15000 });
+      await modal.getByRole('button', { name: /Xác nhận và xuất PDF/ }).click();
+      const file = await dl;
+      extId = file.suggestedFilename().replace('Phieu_Sua_Chua_Ngoai_', '').replace('.pdf', '');
+
+      const itemRows = await page.evaluate(() => (window as any).__itemRows as string[][]);
+      expect(itemRows.length).toBe(2);
+      expect(itemRows[0][8]).toBe('');
+      expect(itemRows[1][8]).toBe('');
+      expect(pageErrors).toEqual([]);
+    } finally {
+      await sbDelete('external_repairs', 'id', extId);
+      await sbDelete('repairs', 'id', repHandId);
+      await sbDelete('repairs', 'id', repDeptId);
+    }
+  });
 });
 
